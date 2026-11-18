@@ -199,3 +199,206 @@ print(result)
 # Matmul and @ are the same
 # mm is only for 2D tensors / matrices
 ```
+
+```python
+int_64 = torch.randint(1, (3,2))
+# int_64 = torch.randint(1000, (3,2))
+float_32 = torch.rand((3, 2))
+# float_32 *= 1000
+print(int_64.dtype, float_32.dtype)
+# result = int_64 @ float_32 # Error because diff dimensions
+# result = int_64 @ float_32.T # Error because diff data types
+result = int_64.float() @ float_32.T # Works because we typecast it
+print(result)
+```
+
+# Making Our LLM
+
+```python
+import torch
+print(torch.__version__)
+print(torch.cuda.is_available())
+
+blockSize = 8
+batchSize = 4
+```
+
+```python
+with open("wizardofoz.txt", 'r', encoding='utf-8') as f:
+  text = f.read()
+
+chars = sorted(set(text))
+print(chars)
+print(len(chars))
+```
+
+```python
+string_to_int = { ch: i for i, ch in enumerate(chars) }
+int_to_string = { i: ch for i, ch in enumerate(chars) }
+encode = lambda s: [string_to_int[c] for c in s]
+decode = lambda l: ''.join([int_to_string[i] for i in l])
+
+# print(decode(encode("hello")))
+# encoded_hello = torch.tensor(encode("hello"), dtype=torch.long)
+# decoded_hello = decode(encoded_hello.tolist())
+# print(encoded_hello)
+# print(decoded_hello)
+data = torch.tensor(encode(text), dtype=torch.long)
+print(data[:100])
+```
+
+```python
+n = int(0.8*len(data))
+trainData = data[:n]
+testData = data[n:]
+
+def getBatch(split):
+  data = trainData if split == 'train' else testData
+  ix = torch.randint(len(data) - blockSize, (batchSize,))
+  # ix is a 1d tensor of random integers between 0 and len(data) - blockSize - 1
+  # these ints are the starting indices of the sequences that we'll select
+  print(ix)
+  x = torch.stack([data[i:i+blockSize] for i in ix])
+  # x is a 2d tensor of shape (batchSize, blockSize): has the inputs
+  y = torch.stack([data[i+1:i+blockSize+1] for i in ix])
+  # y is a 2d tensor of shape (batchSize, blockSize): has the outputs/targets (next char)
+  return x, y
+
+x, y = getBatch('train')
+print('inputs:', x.shape)
+print(x)
+print('targets:', y.shape)
+print(y)
+```
+
+> [!info] Block Size
+So, what it means is that we are going to look at the previous 5 characters to predict the next character.
+X is the input and Y is the target. So, we are going to look at the previous 5 characters to predict the next character.
+In the code below, we've defined a block size of 5, and we are going to look at the first 5 characters of the training data as input and the next character as the target. We will then loop through the block size and print out the input and target for each step.
+Here, we aren't really predicting anything yet, we are just looking at the data and understanding how it is structured. We will be using this structure to train our model later on.
+
+# Optimizers
+
+We're using AdamW here
+
+```python
+class BigramLanguageModel(nn.Module): # nn.Module provides learnable parameters, .to(), .parameters() etc
+  def __init__(self, vocabSize):
+    super().__init__() # boot up the parent nn.Module machinery so PyTorch can track what's inside
+    self.tokenEmbeddingTable = nn.Embedding(vocabSize, vocabSize)  
+    # THE WHOLE MODEL: a vocabSize×vocabSize table; row i = scores for "what comes after char i"
+
+  def forward(self, index, targets) -> torch.Tensor: 
+  # index: (B,T) char ids; targets: (B,T) correct next chars (None when generating)
+    logits = self.tokenEmbeddingTable(index)         
+    # look up the row for every position: (B,T) → (B,T,C) — a score for every possible next char
+    if targets is None:                              # no targets = we're generating, not training
+      loss = None                                    # ...so there's nothing to score
+    else:                                            # training: we know the right answers
+      B, T, C = logits.shape                         # unpack: batch size, sequence length, vocab size
+      logits = logits.view(B*T, C)                   # flatten the B×T grid into B*T rows: each row = one "which char comes next?" quiz
+      targets = targets.view(B*T)                    # flatten the answers to match, one correct char id per quiz
+      loss = F.cross_entropy(logits, targets)        # softmax each row → take the probability it gave the correct char → -log → average over all quizzes = ONE number, lower is better
+    return logits, loss                              # predictions + how wrong they were
+
+  def generate(self, index, maxNewTokens):           # index: starting seed (B,T); grow it by maxNewTokens characters
+    for _ in range(maxNewTokens):                    # loop: predict one char → append it → repeat
+      logits, loss = self.forward(index, targets=None)  # score every position, though we only need the last (loss is None, ignored)
+      logits = logits[:, -1, :]                      # keep only the LAST time step's scores: (B,T,C) → (B,C) = "what follows the last char?"
+      probs = F.softmax(logits, dim=-1)              # scores → probabilities (positive, each row sums to 1)
+      index_next = torch.multinomial(probs, num_samples=1)  # roll a weighted die once per sequence → one sampled char id, (B,1)
+      index = torch.cat((index, index_next), dim=1)  # glue the new char onto the end: T grows by 1
+    return index                                     # seed + all generated ids; decode() it to read the story
+
+model = BigramLanguageModel(vocabSize=len(chars))    # build it — the table starts as random numbers
+m = model.to(device)                                 # copy the table onto GPU ('cuda') if available, else CPU
+
+optimizer = torch.optim.AdamW(m.parameters(), lr=learningRate)  # the "updater": holds every learnable number, knows how to nudge them downhill; lr = nudge size
+scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=maxIters, eta_min=learningRate * 0.05)  # shrink the lr along a cosine curve from lr down to 5% of it across maxIters steps
+
+losses = []                                          # will hold average loss per 100 iterations (for the plot)
+curr = 0                                             # running sum of the last 100 batch losses
+for iter in range(1, maxIters+1):                    # one iteration = one study session
+    xb, yb = getBatch('train')                       # 4 random 8-char chunks (xb) + their correct next chars (yb), both (4,8)
+    logits, loss = model.forward(xb, yb)             # predict + measure wrongness: 4×8 = 32 quiz questions, one average loss
+    optimizer.zero_grad(set_to_none=True)            # wipe last iteration's gradients — PyTorch ACCUMULATES them by default
+    loss.backward()                                  # backprop: for every number in the table, which direction reduces the loss?
+    optimizer.step()                                 # nudge every number a tiny step in that direction
+    scheduler.step()                                 # shrink the learning rate a little for next time
+    curr += loss.item()                              # add this batch's loss (as a plain float) to the running sum
+    if iter % 100 == 0:                              # every 100 iterations...
+        losses.append(curr/100)                      # ...record the average (single batches are noisy, averaging smooths the curve)...
+        curr = 0                                     # ...and reset the accumulator
+xAxis = [i * 100 for i in range(len(losses))]        # iteration numbers for the x-axis — note: computed but never used, plt.plot(losses) uses 0,1,2...
+plt.plot(losses)                                     # draw the curve: should start near ln(vocabSize) (pure guessing) and fall
+plt.xlabel('Iteration')                              # x-axis label
+plt.ylabel('Loss')                                   # y-axis label
+plt.title('Training Loss')                           # chart title
+plt.show()                                           # render it
+print(loss.item())                                   # final SINGLE batch's loss (losses[-1] would give you the smoother averaged number)
+
+```
+
+```python
+optimizer = torch.optim.AdamW(m.parameters(), lr=learningRate)
+
+scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(
+    optimizer, T_max=maxIters, eta_min=learningRate * 0.05
+)
+
+losses = []
+
+curr = 0
+for iter in range(1, maxIters+1):
+    xb, yb = getBatch('train')
+    logits, loss = model.forward(xb, yb)
+
+    optimizer.zero_grad(set_to_none=True)
+    loss.backward()
+    optimizer.step()
+    scheduler.step()
+
+    curr += loss.item()
+    if iter % 100 == 0:
+        losses.append(curr/100)
+        curr = 0
+        # print(f"Iteration {iter}: loss = {loss.item()}")
+
+xAxis = [i * 100 for i in range(len(losses))]
+plt.plot(losses)
+plt.xlabel('Iteration')
+plt.ylabel('Loss')
+plt.title('Training Loss')
+plt.show()
+
+print(loss.item())
+```
+
+```python
+context = torch.zeros((1, 1), dtype=torch.long, device=device)
+generatedChars = decode(m.generate(context, maxNewTokens=500)[0].tolist())
+print(generatedChars)
+```
+
+```text
+“for tedevedin
+Hesh honeo
+
+“Ye, mee wey hithen be tcr he inkinorm ofod bowomend gang fllowarke comoroo brisharere
+Semif intoullend wisa tyis salf uea foounto m Grer whedino if Dout and nllo
+“arnk-s,”
+hathe tons s m.
+
+lit therth f f frexitingled deepy.
+hetom Scangearntlithe t. on brothare bu to ond Whamy.’serond whof aserld. and d quply he teinlloby.
+laloo Lithean gedmear pun la crero Witr we fapofow, fo troung,”
+“a kisheirnd o iver ffof cos,” ansod we m Ond Sckn the teangy t ind
+wad t t sand. f 
+```
+
+
+---
+
+# Sources
+
+[`Building A Large Language Model ~ Free Code Camp`](https://www.youtube.com/watch?v=UU1WVnMk4E8&t=4s)

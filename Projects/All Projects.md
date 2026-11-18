@@ -6,7 +6,7 @@ kanban-plugin: board
 
 ## Deep Learning & Cuda
 
-- [ ] [[Watching Free Code Camp's video on making a LLM from scratch in python vid]]
+- [ ] Watching Free Code Camp's video on making a LLM from scratch in python vid: [[All the topics]]
 - [ ] [[CS 231n]]
 - [ ] Free Code Camp's Video on cuda : [[Projects/Cuda/README|README]]
 
