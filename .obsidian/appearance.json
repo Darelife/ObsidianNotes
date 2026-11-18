@@ -2,5 +2,6 @@
   "cssTheme": "Ukiyo",
   "accentColor": "#4ee7e9",
   "theme": "moonstone",
-  "enabledCssSnippets": []
+  "enabledCssSnippets": [],
+  "showRibbon": true
 }
