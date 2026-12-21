@@ -4,6 +4,11 @@ kanban-plugin: board
 
 ---
 
+## Avecon
+
+- [ ] Implement the CRDT & OT stuff, so that atleast the live share functionality can be replicated, before we work on the new stuff
+
+
 ## Deep Learning & Cuda
 
 - [ ] Watching Free Code Camp's video on making a LLM from scratch in python vid: [[All the topics]]
@@ -28,11 +33,6 @@ kanban-plugin: board
 - [x] Codeforces Div.2 1124 (2269)
 - [x] Codeforces Div.3 1125 (2275)
 - [ ] Solve 2276E (Edu Div. 2 Round 195)
-
-
-## Avecon
-
-- [ ] Implement the CRDT & OT stuff, so that atleast the live share functionality can be replicated, before we work on the new stuff
 
 
 ## Concepts to Learn
